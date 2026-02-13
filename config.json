@@ -1,10 +1,10 @@
 {
   "settings": {
     "region": "kyiv",
-    "groups": ["GPV12.1", "GPV18.1"],
+    "groups": ["GPV12.1"],
     "style": "table",
     "table_format": "code_lines",
-    "max_messages": 3,
+    "max_messages": 1,
     "show_intervals_detail": true
   },
   "sources": {
