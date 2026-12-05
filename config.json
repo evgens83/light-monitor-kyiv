@@ -1,7 +1,7 @@
 {
   "settings": {
     "region": "kyiv",
-    "groups": ["GPV12.1"],
+    "groups": ["GPV11.1"],
     "style": "table",
     "table_format": "code_lines",
     "max_messages": 1,
@@ -10,10 +10,11 @@
   "sources": {
     "github": {
       "enabled": true,
+      "url": "https://raw.githubusercontent.com/uapowerguardkit/outage-data-ua/main/data/{region}.json",
       "name": "GitHub-ДТЕК"
     },
     "yasno": {
-      "enabled": true,
+      "enabled": false,
       "name": "Yasno",
       "region_id": "25",
       "dso_id": "902"

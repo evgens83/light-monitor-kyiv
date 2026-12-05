@@ -1,6 +1,99 @@
 
 # light-monitor-kyiv
 
+## Виправлення джерела та оновлення Docker
+
+Актуальне джерело: `https://raw.githubusercontent.com/uapowerguardkit/outage-data-ua/main/data/{region}.json`.
+URL налаштовується у `config.json` → `sources.github.url`; `{region}` підставляється
+з `settings.region`. Якщо поля `url` немає у старому змонтованому конфігу,
+бот використовує це актуальне джерело за замовчуванням. Yasno залишається вимкненим.
+Поточна версія образу — `1.1.1` (файл `VERSION`).
+Зміну власника та причину 404 описано в [PR #85](https://github.com/ALERTua/ha-svitlo-yeah/pull/85).
+Парсер використовує `fact.data`, погодинні значення `yes`, `no`, `first`, `second`
+і перетворює їх на 48 півгодинних інтервалів.
+
+`Dockerfile` використовує Python 3.11, встановлює `requirements.txt` і копіює код
+у `/app`. Скрипт запускається циклічно з `SLEEP_TIME` (типово 3600 секунд).
+Наявний GitHub Actions workflow запускає бота, але не складає і не публікує образ.
+Compose-файл у цьому репозиторії відсутній. Простий перезапуск старого образу
+не завантажить виправлений код.
+
+Спочатку закомітьте й опублікуйте виправлення у своєму форку. Додайте саме файли
+виправлення, не кеші й не сторонні локальні зміни. Зміна `groups` на `GPV11.1`
+у локальному `config.json` вже існувала до виправлення; її потрібно зберегти.
+
+Для складання з локального каталогу проєкту запустіть у Bash
+(потрібні Docker і доступ до Docker Hub):
+
+```bash
+set -euo pipefail
+export VERSION=1.1.1
+IMAGE="evgens83/light-monitor-kyiv:${VERSION}"
+docker build --pull --build-arg VERSION="$VERSION" -t "$IMAGE" .
+docker run --rm --entrypoint python "$IMAGE" -c 'import main; assert main.GITHUB_URL == "https://raw.githubusercontent.com/uapowerguardkit/outage-data-ua/main/data/{region}.json"; print(main.GITHUB_URL)'
+docker login
+docker push "$IMAGE"
+```
+
+Якщо збираєте на іншому комп'ютері, архітектура образу має відповідати серверу;
+використайте `docker buildx build --platform linux/amd64 --push ...` для сервера
+amd64 або `linux/arm64` для arm64 замість звичайних build/push.
+
+Для розгортання вже опублікованого образу задайте на сервері
+`export VERSION=1.1.1` та `IMAGE="evgens83/light-monitor-kyiv:${VERSION}"`.
+Наступні команди використовуйте в тій самій Bash-сесії на сервері. Вони визначають
+назву Compose-сервісу та файли з міток наявного контейнера, зберігають резервні
+копії трьох файлів і перевіряють образ із поточною конфігурацією. Перевірка
+`check_source.py` не надсилає повідомлень і не змінює кеш або ID повідомлень.
+Конфігурація повинна містити `kyiv`, `GPV11.1`, GitHub `true`, Yasno `false`.
+Якщо перевірка не проходить, сервіс ще не перестворюється.
+
+```bash
+SERVICE=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.service"}}' light-monitor-bot)
+COMPOSE_DIR=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' light-monitor-bot)
+COMPOSE_FILES=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project.config_files"}}' light-monitor-bot)
+PROJECT=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' light-monitor-bot)
+test -n "$SERVICE" && test -d "$COMPOSE_DIR" && test -n "$COMPOSE_FILES" && test -n "$PROJECT"
+cd "$COMPOSE_DIR"
+IFS=',' read -r -a FILES <<< "$COMPOSE_FILES"
+COMPOSE=(docker compose -p "$PROJECT")
+for file in "${FILES[@]}"; do COMPOSE+=(-f "$file"); done
+BACKUP="source-fix-backup-$(date +%Y%m%d-%H%M%S)"
+mkdir "$BACKUP"
+for file in config.json last_schedules.json message_ids.json; do
+  docker cp "light-monitor-bot:/app/$file" "$BACKUP/$file"
+done
+docker inspect -f '{{.Config.Image}}' light-monitor-bot > "$BACKUP/previous-image.txt"
+docker inspect -f '{{range .Mounts}}{{println .Source "->" .Destination}}{{end}}' light-monitor-bot
+docker run --rm --volumes-from light-monitor-bot:ro --entrypoint python "$IMAGE" check_source.py
+```
+
+Для Compose з образом `evgens83/light-monitor-kyiv:${VERSION}` та звичайним
+файлом `.env` у каталозі Compose збережіть нову версію так:
+
+```bash
+if [ -f .env ]; then cp -p .env "$BACKUP/compose.env"; else touch .env; fi
+if grep -q '^VERSION=' .env; then
+  sed -i "s/^VERSION=.*/VERSION=${VERSION}/" .env
+else
+  printf '\nVERSION=%s\n' "$VERSION" >> .env
+fi
+"${COMPOSE[@]}" config --images | grep -Fx "$IMAGE"
+"${COMPOSE[@]}" pull "$SERVICE"
+"${COMPOSE[@]}" up -d --no-deps --force-recreate "$SERVICE"
+docker inspect -f '{{.Config.Image}}' light-monitor-bot
+docker logs --tail 100 light-monitor-bot
+```
+
+Якщо розгортання використовує `--env-file`, інший каталог проєкту або зовнішню
+змінну `VERSION`, збережіть версію саме в цьому джерелі й передайте ті самі
+параметри Compose. Вивід `config --images` має містити точний новий тег.
+Не змінюйте монтування `/app/config.json`, `/app/last_schedules.json`,
+`/app/message_ids.json`. У логах очікуються `GitHub: OK`, `Yasno: False`,
+`Yasno source disabled`; `No changes.` є нормальним результатом, якщо графік
+не змінився. Новий тег у конфігурації Compose та код усередині опублікованого
+образу забезпечують збереження виправлення після перестворення контейнера.
+
 Моніторинг графіків відключень електроенергії для Києва та Київщини з автоматичним опублікуванням оновлень у Telegram-каналі.
 
 Репозиторій відкритий, щоб будь-хто міг швидко налаштувати подібний моніторинг під себе. Код простий, але поки що сирий — потребує тестування та доопрацювання.
@@ -42,7 +135,7 @@
 Бот запускається щогодини (через GitHub Actions), порівнює актуальні графіки з попередніми та надсилає оновлення в Telegram-канал для вказаних черг.
 
 Джерела даних:
-- Публічне сховище [outage-data-ua](https://github.com/Baskerville42/outage-data-ua)
+- Публічне сховище [outage-data-ua](https://github.com/uapowerguardkit/outage-data-ua)
 - API YASNO (за потреби)
 
 ## Приклад повідомлень у каналі
@@ -314,6 +407,7 @@
     "github": {
       // Увімкнути джерело GitHub-ДТЕК
       "enabled": true,
+      "url": "https://raw.githubusercontent.com/uapowerguardkit/outage-data-ua/main/data/{region}.json",
       
       // Назва джерела у повідомленні
       "name": "GitHub-ДТЕК"
@@ -435,7 +529,7 @@
 
 
    - `groups` — ваші черги (наприклад `GPV12.1`)
-   - `region` — `"kyiv"`, `"kyiv-region"`, `"dnipro"`, `"odesa"` (див. актуальні назви в [outage-data-ua/data](https://github.com/Baskerville42/outage-data-ua/tree/main/data))
+   - `region` — `"kyiv"`, `"kyiv-region"`, `"dnipro"`, `"odesa"` (див. актуальні назви в [outage-data-ua/data](https://github.com/uapowerguardkit/outage-data-ua/tree/main/data))
    - **YASNO**: Я знайшов у yasno інфу лише для міст Київ та Дніпро, через що можуть виникати конфлікти для інших місцевостей. Тому раджу вимикати джерело `yasno` (`"enabled": false`) якщо `region` не дорівнює `"kyiv"` або `"dnipro"`, щоб уникнути можливих конфліктів даних.
 
 5. **Налаштування інтервалу запуску**  

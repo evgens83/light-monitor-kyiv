@@ -1,5 +1,8 @@
 FROM python:3.11-slim
 
+ARG VERSION=1.1.1
+LABEL org.opencontainers.image.version=$VERSION
+
 WORKDIR /app
 
 COPY requirements.txt .

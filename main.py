@@ -13,7 +13,7 @@ MESSAGES_FILE = "message_ids.json"
 
 KYIV_TZ = timezone(timedelta(hours=2))
 
-GITHUB_URL = "https://raw.githubusercontent.com/Baskerville42/outage-data-ua/main/data/{region}.json"
+GITHUB_URL = "https://raw.githubusercontent.com/uapowerguardkit/outage-data-ua/main/data/{region}.json"
 YASNO_URL = "https://app.yasno.ua/api/blackout-service/public/shutdowns/regions/{region_id}/dsos/{dso_id}/planned-outages"
 
 DAYS_UA = {
@@ -105,7 +105,9 @@ def fetch_github(cfg: dict) -> Optional[dict]:
         print("GitHub source disabled")
         return None
     try:
-        url = GITHUB_URL.format(region=cfg['settings']['region'])
+        url = cfg['sources']['github'].get('url', GITHUB_URL).format(
+            region=cfg['settings']['region']
+        )
         r = requests.get(url, timeout=30)
         r.raise_for_status()
         return r.json()
